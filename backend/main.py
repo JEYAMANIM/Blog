@@ -140,3 +140,38 @@ def get_blog(blog_id: str, db: Session = Depends(get_db)):
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
     return blog
+
+
+@app.put("/blogs/{blog_id}")
+def update_blog(blog_id: str, blog: BlogCreate, db: Session = Depends(get_db)):
+    db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
+    if not db_blog:
+        raise HTTPException(status_code=404, detail="Blog not found")
+
+    db_blog.title = blog.title
+    db_blog.description = blog.description
+    db_blog.content = blog.content
+    db_blog.image_url = blog.image_url
+
+    try:
+        db.commit()
+        db.refresh(db_blog)
+        return db_blog
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Error updating the blog post.")
+
+
+@app.delete("/blogs/{blog_id}")
+def delete_blog(blog_id: str, db: Session = Depends(get_db)):
+    db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
+    if not db_blog:
+        raise HTTPException(status_code=404, detail="Blog not found")
+
+    try:
+        db.delete(db_blog)
+        db.commit()
+        return {"message": "Blog deleted successfully", "id": blog_id}
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Error deleting the blog post.")    

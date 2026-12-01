@@ -1,8 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReactQuill from "react-quill-new";
-import { Link } from "react-router-dom";
 import "react-quill-new/dist/quill.snow.css";
 import { API_URL } from "../config";
+
+interface Blog {
+    id: string;
+    title: string;
+    description: string;
+    content: string;
+    image_url: string;
+}
 
 const quillModules = {
     toolbar: [
@@ -13,17 +20,42 @@ const quillModules = {
     ],
 };
 
+const EMPTY_FORM = {
+    title: "",
+    description: "",
+    content: "",
+    image_url: "",
+};
+
 export default function BlogEditor() {
-    const [formData, setFormData] = useState({
-        title: "",
-        description: "",
-        content: "",
-        image_url: "",
-    });
-
+    const [formData, setFormData] = useState(EMPTY_FORM);
+    const [blogs, setBlogs] = useState<Blog[]>([]);
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [isUploading, setIsUploading] = useState(false);
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isLoadingBlogs, setIsLoadingBlogs] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
 
+    // GET: Fetch all blogs
+    const fetchBlogs = async () => {
+        setIsLoadingBlogs(true);
+        try {
+            const response = await fetch(`${API_URL}/blogs/?skip=0&limit=50`);
+            if (!response.ok) throw new Error("Failed to fetch blogs");
+            const data = await response.json();
+            setBlogs(data);
+        } catch (error) {
+            console.error("Error fetching blogs:", error);
+            alert("Failed to load blog posts.");
+        } finally {
+            setIsLoadingBlogs(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchBlogs();
+    }, []);
+
+    // Upload hero image
     const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
@@ -52,136 +84,255 @@ export default function BlogEditor() {
         }
     };
 
+    // POST (create) or PUT (update)
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        setIsSubmitting(true);
+        setIsSaving(true);
+
+        const isEditing = editingId !== null;
+        const url = isEditing ? `${API_URL}/blogs/${editingId}` : `${API_URL}/blogs/`;
+        const method = isEditing ? "PUT" : "POST";
+
         try {
-            const response = await fetch(`${API_URL}/blogs/`, {
-                method: "POST",
+            const response = await fetch(url, {
+                method,
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(formData),
             });
 
             if (response.ok) {
                 const savedData = await response.json();
-                alert(`Blog published successfully! Auto-generated ID: ${savedData.id}`);
-                setFormData({ title: "", description: "", content: "", image_url: "" });
+                alert(
+                    isEditing
+                        ? `Blog updated successfully! (ID: ${savedData.id})`
+                        : `Blog published successfully! (ID: ${savedData.id})`
+                );
+                setFormData(EMPTY_FORM);
+                setEditingId(null);
+                fetchBlogs();
             } else {
-                alert("Failed to publish blog.");
+                alert(isEditing ? "Failed to update blog." : "Failed to publish blog.");
             }
         } catch (error) {
             console.error("Error saving blog:", error);
             alert("Network error while saving blog.");
         } finally {
-            setIsSubmitting(false);
+            setIsSaving(false);
+        }
+    };
+
+    // Load selected blog into the editor for editing (PUT)
+    const handleEdit = (blog: Blog) => {
+        setEditingId(blog.id);
+        setFormData({
+            title: blog.title,
+            description: blog.description,
+            content: blog.content,
+            image_url: blog.image_url || "",
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const handleCancelEdit = () => {
+        setEditingId(null);
+        setFormData(EMPTY_FORM);
+    };
+
+    // DELETE: Remove a blog post
+    const handleDelete = async (blogId: string, title: string) => {
+        const confirmed = window.confirm(`Delete "${title}"? This cannot be undone.`);
+        if (!confirmed) return;
+
+        try {
+            const response = await fetch(`${API_URL}/blogs/${blogId}`, {
+                method: "DELETE",
+            });
+
+            if (response.ok) {
+                if (editingId === blogId) {
+                    handleCancelEdit();
+                }
+                setBlogs((prev) => prev.filter((b) => b.id !== blogId));
+            } else {
+                alert("Failed to delete blog post.");
+            }
+        } catch (error) {
+            console.error("Error deleting blog:", error);
+            alert("Network error while deleting blog.");
         }
     };
 
     return (
-        <div className="min-h-screen bg-[#0B0F19] text-white flex flex-col justify-between">
-            <main id="main-content" className="max-w-4xl mx-auto px-4 sm:px-8 py-8 w-full flex-1">
-                <nav aria-label="Breadcrumb" className="mb-6">
-                    <Link
-                        to="/"
-                        aria-label="Back to all articles"
-                        className="inline-flex items-center gap-2 min-h-[48px] text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
-                    >
-                        <span aria-hidden="true">←</span>
-                        <span>Back to Articles</span>
-                    </Link>
-                </nav>
+        <div className="max-w-4xl mx-auto p-6 sm:p-8 mt-10 mb-16 space-y-10">
+            {/* Create / Edit Form */}
+            <div className="p-8 bg-white rounded-2xl border border-gray-200 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+                    <div>
+                        <h2 className="text-3xl font-bold text-gray-800">
+                            {editingId ? "Edit Post" : "Create New Post"}
+                        </h2>
+                        {editingId && (
+                            <p className="text-xs text-purple-600 font-medium mt-1">
+                                Editing ID: {editingId} (PUT)
+                            </p>
+                        )}
+                    </div>
 
-                <div className="bg-[#151A26] p-6 sm:p-10 rounded-2xl border border-slate-800 shadow-2xl">
-                    <header className="mb-8 border-b border-slate-800/80 pb-6">
-                        <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">Create New Post</h1>
-                        <p className="text-slate-300 text-sm mt-2">Publish an in-depth technical post to the blog.</p>
-                    </header>
-
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        <div>
-                            <label htmlFor="blog-title" className="block text-sm font-semibold text-slate-200 mb-2">
-                                Post Title <span className="text-rose-400">*</span>
-                            </label>
-                            <input
-                                id="blog-title"
-                                type="text"
-                                placeholder="e.g. Architecting Scalable AI Microservices"
-                                value={formData.title}
-                                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                                className="w-full p-4 rounded-xl border border-slate-700 bg-slate-900/60 text-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-bold text-lg"
-                                required
-                            />
-                        </div>
-
-                        <div>
-                            <label htmlFor="blog-description" className="block text-sm font-semibold text-slate-200 mb-2">
-                                Short Summary / Description <span className="text-rose-400">*</span>
-                            </label>
-                            <textarea
-                                id="blog-description"
-                                placeholder="A concise, 1-2 sentence preview for search engines and social cards..."
-                                rows={3}
-                                value={formData.description}
-                                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                                className="w-full p-4 rounded-xl border border-slate-700 bg-slate-900/60 text-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none leading-relaxed"
-                                required
-                            />
-                        </div>
-
-                        <div className="w-full p-5 rounded-xl border border-slate-700/80 bg-slate-900/40">
-                            <label htmlFor="hero-image-upload" className="block text-sm font-semibold text-slate-200 mb-2">
-                                Hero Image (Optional)
-                            </label>
-                            <input
-                                id="hero-image-upload"
-                                type="file"
-                                accept="image/*"
-                                onChange={handleImageUpload}
-                                aria-describedby="upload-status"
-                                className="w-full outline-none file:mr-4 file:py-2.5 file:px-5 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-indigo-950 file:text-indigo-300 hover:file:bg-indigo-900 transition-all cursor-pointer"
-                            />
-                            <div id="upload-status" className="mt-2 text-sm" role="status" aria-live="polite">
-                                {isUploading && (
-                                    <p className="text-indigo-300 font-medium">Uploading image to server...</p>
-                                )}
-                                {formData.image_url && (
-                                    <p className="text-emerald-400 font-medium break-all">
-                                        ✓ Image attached: {formData.image_url}
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-
-                        <div>
-                            <label id="content-editor-label" className="block text-sm font-semibold text-slate-200 mb-2">
-                                Article Body <span className="text-rose-400">*</span>
-                            </label>
-                            <div className="bg-white rounded-xl overflow-hidden border border-slate-700 focus-within:ring-2 focus-within:ring-indigo-500 text-gray-900" aria-labelledby="content-editor-label">
-                                <ReactQuill
-                                    theme="snow"
-                                    modules={quillModules}
-                                    value={formData.content}
-                                    onChange={(content) => setFormData({ ...formData, content })}
-                                    className="h-72 mb-12 text-gray-900"
-                                    placeholder="Write your headings (H2/H3 in the toolbar) and detailed article content..."
-                                />
-                            </div>
-                        </div>
-
+                    {editingId && (
                         <button
-                            type="submit"
-                            disabled={isUploading || isSubmitting}
-                            className="w-full min-h-[48px] bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-950 disabled:text-slate-500 text-white font-bold py-3.5 px-6 rounded-xl transition-all shadow-lg shadow-indigo-600/30 active:scale-[0.99] cursor-pointer"
+                            type="button"
+                            onClick={handleCancelEdit}
+                            className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-semibold transition-colors cursor-pointer"
                         >
-                            {isUploading ? "Uploading Image..." : isSubmitting ? "Publishing Post..." : "Publish Post"}
+                            Cancel Edit
                         </button>
-                    </form>
+                    )}
                 </div>
-            </main>
 
-            <footer role="contentinfo" className="border-t border-slate-800/80 py-8 px-6 text-center text-xs text-slate-400 bg-[#0B0F19]">
-                <p>&copy; {new Date().getFullYear()} BlogEditor. Built for speed, accessibility, and precision.</p>
-            </footer>
+                <form onSubmit={handleSubmit} className="space-y-5">
+                    <input
+                        type="text"
+                        placeholder="Main Blog Title"
+                        value={formData.title}
+                        onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                        className="w-full p-4 rounded-xl border border-gray-300 focus:ring-2 focus:ring-blue-500 outline-none font-bold text-lg"
+                        required
+                    />
+
+                    <textarea
+                        placeholder="Write a few lines describing this blog post..."
+                        rows={3}
+                        value={formData.description}
+                        onChange={(e) =>
+                            setFormData({ ...formData, description: e.target.value })
+                        }
+                        className="w-full p-4 rounded-xl border border-gray-300 focus:ring-2 focus:ring-blue-500 outline-none resize-none"
+                        required
+                    />
+
+                    <div className="w-full p-4 rounded-xl border border-gray-300 bg-white">
+                        <label className="block text-sm text-gray-500 mb-2 font-semibold">
+                            Upload Hero Image
+                        </label>
+                        <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleImageUpload}
+                            className="w-full outline-none file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition-all cursor-pointer"
+                        />
+                        {isUploading && (
+                            <p className="text-sm text-blue-600 mt-2 font-medium">
+                                Uploading to server...
+                            </p>
+                        )}
+                        {formData.image_url && (
+                            <p className="text-sm text-green-600 mt-2 font-medium break-all">
+                                Image attached: {formData.image_url}
+                            </p>
+                        )}
+                    </div>
+
+                    <div className="bg-white rounded-xl overflow-hidden border border-gray-300">
+                        <ReactQuill
+                            theme="snow"
+                            modules={quillModules}
+                            value={formData.content}
+                            onChange={(content) => setFormData({ ...formData, content })}
+                            className="h-72 mb-12"
+                            placeholder="Write your subtitles (using H2/H3 in the toolbar) and paragraphs here..."
+                        />
+                    </div>
+
+                    <button
+                        type="submit"
+                        disabled={isUploading || isSaving}
+                        className={`w-full text-white font-bold py-4 rounded-xl transition-colors shadow-md hover:shadow-lg cursor-pointer ${editingId
+                            ? "bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400"
+                            : "bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400"
+                            }`}
+                    >
+                        {isUploading
+                            ? "Waiting for image upload..."
+                            : isSaving
+                                ? "Saving..."
+                                : editingId
+                                    ? "Update Post (PUT)"
+                                    : "Publish Post (POST)"}
+                    </button>
+                </form>
+            </div>
+
+            {/* Manage Existing Posts (GET, Edit/PUT, DELETE) */}
+            <div className="p-8 bg-white rounded-2xl border border-gray-200 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                    <div>
+                        <h3 className="text-2xl font-bold text-gray-800">Manage Posts</h3>
+                        <p className="text-sm text-gray-500">
+                            {blogs.length} {blogs.length === 1 ? "post" : "posts"} in database
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={fetchBlogs}
+                        disabled={isLoadingBlogs}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                        {isLoadingBlogs ? "Loading..." : "Refresh Posts (GET)"}
+                    </button>
+                </div>
+
+                {isLoadingBlogs ? (
+                    <p className="text-sm text-gray-500 py-6 text-center">
+                        Fetching posts from server...
+                    </p>
+                ) : blogs.length === 0 ? (
+                    <p className="text-sm text-gray-500 py-6 text-center">
+                        No blog posts found yet.
+                    </p>
+                ) : (
+                    <div className="space-y-4">
+                        {blogs.map((blog) => (
+                            <div
+                                key={blog.id}
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border transition-colors ${editingId === blog.id
+                                    ? "border-purple-400 bg-purple-50/50"
+                                    : "border-gray-200 hover:border-gray-300"
+                                    }`}
+                            >
+                                <div className="min-w-0 flex-1">
+                                    <h4 className="font-bold text-gray-800 truncate">
+                                        {blog.title}
+                                    </h4>
+                                    <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">
+                                        {blog.description}
+                                    </p>
+                                    <span className="text-[11px] font-mono text-gray-400">
+                                        ID: {blog.id}
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleEdit(blog)}
+                                        className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors cursor-pointer"
+                                    >
+                                        Edit (PUT)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDelete(blog.id, blog.title)}
+                                        className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                                    >
+                                        Delete
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
         </div>
     );
 }
