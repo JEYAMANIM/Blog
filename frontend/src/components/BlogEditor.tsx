@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactQuill from "react-quill-new";
 import "react-quill-new/dist/quill.snow.css";
 import { API_URL } from "../config";
@@ -34,6 +34,13 @@ export default function BlogEditor() {
     const [isUploading, setIsUploading] = useState(false);
     const [isLoadingBlogs, setIsLoadingBlogs] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const clearFileInput = () => {
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+        }
+    };
 
     // GET: Fetch all blogs
     const fetchBlogs = async () => {
@@ -81,6 +88,7 @@ export default function BlogEditor() {
             alert("Image upload failed");
         } finally {
             setIsUploading(false);
+            clearFileInput();
         }
     };
 
@@ -109,6 +117,7 @@ export default function BlogEditor() {
                 );
                 setFormData(EMPTY_FORM);
                 setEditingId(null);
+                clearFileInput();
                 fetchBlogs();
             } else {
                 alert(isEditing ? "Failed to update blog." : "Failed to publish blog.");
@@ -130,12 +139,14 @@ export default function BlogEditor() {
             content: blog.content,
             image_url: blog.image_url || "",
         });
+        clearFileInput();
         window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
     const handleCancelEdit = () => {
         setEditingId(null);
         setFormData(EMPTY_FORM);
+        clearFileInput();
     };
 
     // DELETE: Remove a blog post
@@ -215,6 +226,7 @@ export default function BlogEditor() {
                             Upload Hero Image
                         </label>
                         <input
+                            ref={fileInputRef}
                             type="file"
                             accept="image/*"
                             onChange={handleImageUpload}
@@ -226,9 +238,17 @@ export default function BlogEditor() {
                             </p>
                         )}
                         {formData.image_url && (
-                            <p className="text-sm text-green-600 mt-2 font-medium break-all">
-                                Image attached: {formData.image_url}
-                            </p>
+                            <div className="mt-3 space-y-2">
+                                <p className="text-sm text-green-600 font-medium break-all">
+                                    Image attached: {formData.image_url}
+                                </p>
+                                <img
+                                    key={formData.image_url}
+                                    src={formData.image_url}
+                                    alt="Hero preview"
+                                    className="h-32 w-52 object-cover rounded-xl border border-gray-200"
+                                />
+                            </div>
                         )}
                     </div>
 
