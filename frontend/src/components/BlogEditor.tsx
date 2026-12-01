@@ -163,12 +163,12 @@ export default function BlogEditor() {
     };
 
     return (
-        <div className="max-w-4xl mx-auto p-6 sm:p-8 mt-10 mb-16 space-y-10">
+        <div className="max-w-4xl mx-auto p-6 sm:p-8 mt-10 mb-16 space-y-10 text-gray-900">
             {/* Create / Edit Form */}
             <div className="p-8 bg-white rounded-2xl border border-gray-200 shadow-xl">
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
                     <div>
-                        <h2 className="text-3xl font-bold text-gray-800">
+                        <h2 className="text-3xl font-bold text-gray-900">
                             {editingId ? "Edit Post" : "Create New Post"}
                         </h2>
                         {editingId && (
@@ -182,7 +182,7 @@ export default function BlogEditor() {
                         <button
                             type="button"
                             onClick={handleCancelEdit}
-                            className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-semibold transition-colors cursor-pointer"
+                            className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-semibold transition-colors cursor-pointer"
                         >
                             Cancel Edit
                         </button>
@@ -195,7 +195,7 @@ export default function BlogEditor() {
                         placeholder="Main Blog Title"
                         value={formData.title}
                         onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                        className="w-full p-4 rounded-xl border border-gray-300 focus:ring-2 focus:ring-blue-500 outline-none font-bold text-lg"
+                        className="w-full p-4 rounded-xl border border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 outline-none font-bold text-lg"
                         required
                     />
 
@@ -206,19 +206,19 @@ export default function BlogEditor() {
                         onChange={(e) =>
                             setFormData({ ...formData, description: e.target.value })
                         }
-                        className="w-full p-4 rounded-xl border border-gray-300 focus:ring-2 focus:ring-blue-500 outline-none resize-none"
+                        className="w-full p-4 rounded-xl border border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 outline-none resize-none"
                         required
                     />
 
-                    <div className="w-full p-4 rounded-xl border border-gray-300 bg-white">
-                        <label className="block text-sm text-gray-500 mb-2 font-semibold">
+                    <div className="w-full p-4 rounded-xl border border-gray-300 bg-white text-gray-900">
+                        <label className="block text-sm text-gray-600 mb-2 font-semibold">
                             Upload Hero Image
                         </label>
                         <input
                             type="file"
                             accept="image/*"
                             onChange={handleImageUpload}
-                            className="w-full outline-none file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition-all cursor-pointer"
+                            className="w-full text-gray-700 outline-none file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition-all cursor-pointer"
                         />
                         {isUploading && (
                             <p className="text-sm text-blue-600 mt-2 font-medium">
@@ -232,13 +232,13 @@ export default function BlogEditor() {
                         )}
                     </div>
 
-                    <div className="bg-white rounded-xl overflow-hidden border border-gray-300">
+                    <div className="bg-white text-gray-900 rounded-xl overflow-hidden border border-gray-300 [&_.ql-editor]:text-gray-900 [&_.ql-editor_*]:!text-gray-900 [&_.ql-editor.ql-blank::before]:!text-gray-400">
                         <ReactQuill
                             theme="snow"
                             modules={quillModules}
                             value={formData.content}
                             onChange={(content) => setFormData({ ...formData, content })}
-                            className="h-72 mb-12"
+                            className="h-72 mb-12 text-gray-900"
                             placeholder="Write your subtitles (using H2/H3 in the toolbar) and paragraphs here..."
                         />
                     </div>
@@ -266,7 +266,7 @@ export default function BlogEditor() {
             <div className="p-8 bg-white rounded-2xl border border-gray-200 shadow-xl">
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                     <div>
-                        <h3 className="text-2xl font-bold text-gray-800">Manage Posts</h3>
+                        <h3 className="text-2xl font-bold text-gray-900">Manage Posts</h3>
                         <p className="text-sm text-gray-500">
                             {blogs.length} {blogs.length === 1 ? "post" : "posts"} in database
                         </p>
@@ -301,13 +301,13 @@ export default function BlogEditor() {
                                     }`}
                             >
                                 <div className="min-w-0 flex-1">
-                                    <h4 className="font-bold text-gray-800 truncate">
+                                    <h4 className="font-bold text-gray-900 truncate">
                                         {blog.title}
                                     </h4>
-                                    <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">
+                                    <p className="text-xs text-gray-600 line-clamp-1 mt-0.5">
                                         {blog.description}
                                     </p>
-                                    <span className="text-[11px] font-mono text-gray-400">
+                                    <span className="text-[11px] font-mono text-gray-500">
                                         ID: {blog.id}
                                     </span>
                                 </div>
