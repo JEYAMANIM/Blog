@@ -1,6 +1,7 @@
 import os
 import shutil
 import random
+import uuid
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -74,15 +75,16 @@ def get_db():
 
 @app.post("/upload-image/")
 async def upload_image(request: Request, file: UploadFile = File(...)):
-    safe_name = file.filename.replace(" ", "_")
-    file_path = f"uploads/{safe_name}"
+    ext = os.path.splitext(file.filename or "")[1].lower() or ".png"
+    unique_name = f"{uuid.uuid4().hex}{ext}"
+    file_path = f"uploads/{unique_name}"
 
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
     scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
     host = request.headers.get("host", request.url.netloc)
-    file_url = f"{scheme}://{host}/uploads/{safe_name}"
+    file_url = f"{scheme}://{host}/uploads/{unique_name}"
 
     return {"image_url": file_url}
 
@@ -174,4 +176,4 @@ def delete_blog(blog_id: str, db: Session = Depends(get_db)):
         return {"message": "Blog deleted successfully", "id": blog_id}
     except Exception:
         db.rollback()
-        raise HTTPException(status_code=400, detail="Error deleting the blog post.")    
+        raise HTTPException(status_code=400, detail="Error deleting the blog post.")
