@@ -1,12 +1,10 @@
 import os
-import shutil
 import random
 import uuid
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from sqlalchemy import create_engine, Column, String, Text
+from sqlalchemy import create_engine, Column, String, Text, LargeBinary
 from sqlalchemy.orm import sessionmaker, Session, declarative_base
 
 DATABASE_URL = os.getenv(
@@ -38,6 +36,13 @@ class Blog(Base):
     image_url = Column(String(500))
 
 
+class UploadedImage(Base):
+    __tablename__ = "uploaded_images"
+    id = Column(String(100), primary_key=True, index=True)
+    content_type = Column(String(100), default="image/png")
+    data = Column(LargeBinary, nullable=False)
+
+
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
@@ -46,16 +51,16 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
+        "http://localhost:3000",
         "https://blog-editor-4uh.pages.dev",
+        "https://thootha.ai",
+        "https://www.thootha.ai",
     ],
     allow_origin_regex=r"https://.*\.blog-editor-4uh\.pages\.dev",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-os.makedirs("uploads", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 
 class BlogCreate(BaseModel):
@@ -74,19 +79,44 @@ def get_db():
 
 
 @app.post("/upload-image/")
-async def upload_image(request: Request, file: UploadFile = File(...)):
+async def upload_image(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
     ext = os.path.splitext(file.filename or "")[1].lower() or ".png"
     unique_name = f"{uuid.uuid4().hex}{ext}"
-    file_path = f"uploads/{unique_name}"
+    image_bytes = await file.read()
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    db_image = UploadedImage(
+        id=unique_name,
+        content_type=file.content_type or "image/png",
+        data=image_bytes,
+    )
+    db.add(db_image)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Error saving uploaded image.")
 
     scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
     host = request.headers.get("host", request.url.netloc)
     file_url = f"{scheme}://{host}/uploads/{unique_name}"
 
     return {"image_url": file_url}
+
+
+@app.get("/uploads/{image_id}")
+def get_uploaded_image(image_id: str, db: Session = Depends(get_db)):
+    db_image = db.query(UploadedImage).filter(UploadedImage.id == image_id).first()
+    if not db_image:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return Response(
+        content=db_image.data,
+        media_type=db_image.content_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.post("/blogs/")
