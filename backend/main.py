@@ -1,5 +1,5 @@
 import os
-import random
+import re
 import uuid
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,7 +29,7 @@ Base = declarative_base()
 
 class Blog(Base):
     __tablename__ = "blogs"
-    id = Column(String(50), primary_key=True, index=True)
+    id = Column(String(255), primary_key=True, index=True)
     title = Column(String(255))
     description = Column(Text)
     content = Column(Text)
@@ -78,6 +78,11 @@ def get_db():
         db.close()
 
 
+def slugify(title: str, max_length: int = 80) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return slug[:max_length].strip("-") or "post"
+
+
 @app.post("/upload-image/")
 async def upload_image(
     request: Request,
@@ -121,17 +126,13 @@ def get_uploaded_image(image_id: str, db: Session = Depends(get_db)):
 
 @app.post("/blogs/")
 def create_blog(blog: BlogCreate, db: Session = Depends(get_db)):
-    def generate_ip_id():
-        return (
-            f"{random.randint(1, 255)}."
-            f"{random.randint(0, 255)}."
-            f"{random.randint(0, 255)}."
-            f"{random.randint(1, 255)}"
-        )
+    base_slug = slugify(blog.title)
+    new_id = base_slug
+    counter = 2
 
-    new_id = generate_ip_id()
     while db.query(Blog).filter(Blog.id == new_id).first() is not None:
-        new_id = generate_ip_id()
+        new_id = f"{base_slug}-{counter}"
+        counter += 1
 
     db_blog = Blog(
         id=new_id,
