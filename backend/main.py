@@ -1,11 +1,22 @@
 import os
 import re
 import uuid
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request, Response
+import urllib.request
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from sqlalchemy import create_engine, Column, String, Text, LargeBinary
-from sqlalchemy.orm import sessionmaker, Session, declarative_base
+from sqlalchemy import Column, LargeBinary, String, Text, create_engine
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -13,6 +24,9 @@ DATABASE_URL = os.getenv(
     "ep-spring-scene-ber1gwpw-pooler.c-9.us-east-2.aws.neon.tech/"
     "neondb?sslmode=require&channel_binding=require",
 )
+
+REVALIDATE_URL = os.getenv("REVALIDATE_URL", "https://thootha.ai/api/revalidate")
+REVALIDATE_SECRET = os.getenv("REVALIDATE_SECRET", "")
 
 engine = create_engine(
     DATABASE_URL,
@@ -83,6 +97,22 @@ def slugify(title: str, max_length: int = 80) -> str:
     return slug[:max_length].strip("-") or "post"
 
 
+def trigger_frontend_revalidate():
+    if not REVALIDATE_URL:
+        return
+    try:
+        headers = {"Content-Type": "application/json"}
+        if REVALIDATE_SECRET:
+            headers["x-revalidate-secret"] = REVALIDATE_SECRET
+        req = urllib.request.Request(
+            REVALIDATE_URL, data=b"{}", headers=headers, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8):
+            pass
+    except Exception as exc:
+        print(f"Revalidation ping failed: {exc}")
+
+
 @app.post("/upload-image/")
 async def upload_image(
     request: Request,
@@ -125,7 +155,11 @@ def get_uploaded_image(image_id: str, db: Session = Depends(get_db)):
 
 
 @app.post("/blogs/")
-def create_blog(blog: BlogCreate, db: Session = Depends(get_db)):
+def create_blog(
+    blog: BlogCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     base_slug = slugify(blog.title)
     new_id = base_slug
     counter = 2
@@ -146,6 +180,7 @@ def create_blog(blog: BlogCreate, db: Session = Depends(get_db)):
     try:
         db.commit()
         db.refresh(db_blog)
+        background_tasks.add_task(trigger_frontend_revalidate)
         return db_blog
     except Exception:
         db.rollback()
@@ -154,10 +189,12 @@ def create_blog(blog: BlogCreate, db: Session = Depends(get_db)):
 
 @app.get("/blogs/")
 def get_blogs(
+    response: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store"
     return (
         db.query(Blog)
         .order_by(Blog.id)
@@ -168,7 +205,8 @@ def get_blogs(
 
 
 @app.get("/blogs/{blog_id}")
-def get_blog(blog_id: str, db: Session = Depends(get_db)):
+def get_blog(blog_id: str, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
     blog = db.query(Blog).filter(Blog.id == blog_id).first()
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
@@ -176,7 +214,12 @@ def get_blog(blog_id: str, db: Session = Depends(get_db)):
 
 
 @app.put("/blogs/{blog_id}")
-def update_blog(blog_id: str, blog: BlogCreate, db: Session = Depends(get_db)):
+def update_blog(
+    blog_id: str,
+    blog: BlogCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
     if not db_blog:
         raise HTTPException(status_code=404, detail="Blog not found")
@@ -189,6 +232,7 @@ def update_blog(blog_id: str, blog: BlogCreate, db: Session = Depends(get_db)):
     try:
         db.commit()
         db.refresh(db_blog)
+        background_tasks.add_task(trigger_frontend_revalidate)
         return db_blog
     except Exception:
         db.rollback()
@@ -196,7 +240,11 @@ def update_blog(blog_id: str, blog: BlogCreate, db: Session = Depends(get_db)):
 
 
 @app.delete("/blogs/{blog_id}")
-def delete_blog(blog_id: str, db: Session = Depends(get_db)):
+def delete_blog(
+    blog_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
     if not db_blog:
         raise HTTPException(status_code=404, detail="Blog not found")
@@ -204,6 +252,7 @@ def delete_blog(blog_id: str, db: Session = Depends(get_db)):
     try:
         db.delete(db_blog)
         db.commit()
+        background_tasks.add_task(trigger_frontend_revalidate)
         return {"message": "Blog deleted successfully", "id": blog_id}
     except Exception:
         db.rollback()
