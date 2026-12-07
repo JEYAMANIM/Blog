@@ -1,7 +1,9 @@
 import os
+import random
 import re
-import uuid
 import urllib.request
+import uuid
+from typing import Optional
 from fastapi import (
     BackgroundTasks,
     Depends,
@@ -15,7 +17,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from sqlalchemy import Column, LargeBinary, String, Text, create_engine
+from sqlalchemy import BigInteger, Column, LargeBinary, String, Text, create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
@@ -43,7 +45,8 @@ Base = declarative_base()
 
 class Blog(Base):
     __tablename__ = "blogs"
-    id = Column(String(255), primary_key=True, index=True)
+    id = Column(BigInteger, primary_key=True, index=True)
+    slug = Column(String(255), unique=True, index=True, nullable=False)
     title = Column(String(255))
     description = Column(Text)
     content = Column(Text)
@@ -95,6 +98,39 @@ def get_db():
 def slugify(title: str, max_length: int = 80) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return slug[:max_length].strip("-") or "post"
+
+
+def generate_random_id(db: Session) -> int:
+    while True:
+        candidate = random.randint(100000000, 999999999)
+        if db.query(Blog).filter(Blog.id == candidate).first() is None:
+            return candidate
+
+
+def generate_unique_slug(
+    db: Session, title: str, exclude_id: Optional[int] = None
+) -> str:
+    base_slug = slugify(title)
+    candidate = base_slug
+    counter = 2
+
+    while True:
+        query = db.query(Blog).filter(Blog.slug == candidate)
+        if exclude_id is not None:
+            query = query.filter(Blog.id != exclude_id)
+        if query.first() is None:
+            return candidate
+        candidate = f"{base_slug}-{counter}"
+        counter += 1
+
+
+def find_blog_by_identifier(db: Session, identifier: str) -> Optional[Blog]:
+    blog = None
+    if identifier.isdigit():
+        blog = db.query(Blog).filter(Blog.id == int(identifier)).first()
+    if not blog:
+        blog = db.query(Blog).filter(Blog.slug == identifier).first()
+    return blog
 
 
 def trigger_frontend_revalidate():
@@ -160,16 +196,9 @@ def create_blog(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    base_slug = slugify(blog.title)
-    new_id = base_slug
-    counter = 2
-
-    while db.query(Blog).filter(Blog.id == new_id).first() is not None:
-        new_id = f"{base_slug}-{counter}"
-        counter += 1
-
     db_blog = Blog(
-        id=new_id,
+        id=generate_random_id(db),
+        slug=generate_unique_slug(db, blog.title),
         title=blog.title,
         description=blog.description,
         content=blog.content,
@@ -191,7 +220,7 @@ def create_blog(
 def get_blogs(
     response: Response,
     skip: int = Query(0, ge=0),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
@@ -204,27 +233,28 @@ def get_blogs(
     )
 
 
-@app.get("/blogs/{blog_id}")
-def get_blog(blog_id: str, response: Response, db: Session = Depends(get_db)):
+@app.get("/blogs/{identifier}")
+def get_blog(identifier: str, response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
-    blog = db.query(Blog).filter(Blog.id == blog_id).first()
+    blog = find_blog_by_identifier(db, identifier)
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
     return blog
 
 
-@app.put("/blogs/{blog_id}")
+@app.put("/blogs/{identifier}")
 def update_blog(
-    blog_id: str,
+    identifier: str,
     blog: BlogCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
+    db_blog = find_blog_by_identifier(db, identifier)
     if not db_blog:
         raise HTTPException(status_code=404, detail="Blog not found")
 
     db_blog.title = blog.title
+    db_blog.slug = generate_unique_slug(db, blog.title, exclude_id=db_blog.id)
     db_blog.description = blog.description
     db_blog.content = blog.content
     db_blog.image_url = blog.image_url
@@ -239,13 +269,13 @@ def update_blog(
         raise HTTPException(status_code=400, detail="Error updating the blog post.")
 
 
-@app.delete("/blogs/{blog_id}")
+@app.delete("/blogs/{identifier}")
 def delete_blog(
-    blog_id: str,
+    identifier: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    db_blog = db.query(Blog).filter(Blog.id == blog_id).first()
+    db_blog = find_blog_by_identifier(db, identifier)
     if not db_blog:
         raise HTTPException(status_code=404, detail="Blog not found")
 
@@ -253,7 +283,7 @@ def delete_blog(
         db.delete(db_blog)
         db.commit()
         background_tasks.add_task(trigger_frontend_revalidate)
-        return {"message": "Blog deleted successfully", "id": blog_id}
+        return {"message": "Blog deleted successfully", "id": db_blog.id}
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Error deleting the blog post.")
