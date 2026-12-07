@@ -4,7 +4,8 @@ import "react-quill-new/dist/quill.snow.css";
 import { API_URL } from "../config";
 
 interface Blog {
-    id: string;
+    id: number;
+    slug: string;
     title: string;
     description: string;
     content: string;
@@ -13,12 +14,25 @@ interface Blog {
 
 const quillModules = {
     toolbar: [
-        [{ header: [2, 3, false] }],
+        [{ header: [2, 3, false] }], // H2 = Section Title, H3 = Subtitle, Normal = Paragraph
         ["bold", "italic", "underline"],
         [{ list: "ordered" }, { list: "bullet" }],
+        ["blockquote", "code-block", "link"],
         ["clean"],
     ],
 };
+
+const quillFormats = [
+    "header",
+    "bold",
+    "italic",
+    "underline",
+    "list",
+    "bullet",
+    "blockquote",
+    "code-block",
+    "link",
+];
 
 const EMPTY_FORM = {
     title: "",
@@ -27,12 +41,29 @@ const EMPTY_FORM = {
     image_url: "",
 };
 
+/**
+ * Cleans extra blank lines, inline styles, and stray H1s so headings,
+ * subtitles, and paragraphs render with uniform Pathi Labs–style spacing.
+ */
+function cleanEditorHtml(html: string): string {
+    return html
+        .replace(/&nbsp;|\u00A0/g, " ")
+        .replace(/\sstyle=(["']).*?\1/gi, "")
+        .replace(/<h1(\b[^>]*)>/gi, "<h2$1>")
+        .replace(/<\/h1>/gi, "</h2>")
+        .replace(/<p>\s*(<br\s*\/?>\s*)*<\/p>/gi, "")
+        .replace(/(<br\s*\/?>\s*){2,}/gi, "</p><p>")
+        .trim();
+}
+
 export default function BlogEditor() {
     const [formData, setFormData] = useState(EMPTY_FORM);
     const [blogs, setBlogs] = useState<Blog[]>([]);
-    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingId, setEditingId] = useState<number | null>(null);
+    const [editorKey, setEditorKey] = useState(0);
     const [isUploading, setIsUploading] = useState(false);
     const [isLoadingBlogs, setIsLoadingBlogs] = useState(false);
+    const [isLoadingEdit, setIsLoadingEdit] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -42,14 +73,16 @@ export default function BlogEditor() {
         }
     };
 
-    // GET: Fetch all blogs
+    // GET: Fetch all blogs (no stale browser cache)
     const fetchBlogs = async () => {
         setIsLoadingBlogs(true);
         try {
-            const response = await fetch(`${API_URL}/blogs/?skip=0&limit=50`);
+            const response = await fetch(`${API_URL}/blogs/?skip=0&limit=50`, {
+                cache: "no-store",
+            });
             if (!response.ok) throw new Error("Failed to fetch blogs");
             const data = await response.json();
-            setBlogs(data);
+            setBlogs(Array.isArray(data) ? data : []);
         } catch (error) {
             console.error("Error fetching blogs:", error);
             alert("Failed to load blog posts.");
@@ -98,25 +131,34 @@ export default function BlogEditor() {
         setIsSaving(true);
 
         const isEditing = editingId !== null;
-        const url = isEditing ? `${API_URL}/blogs/${editingId}` : `${API_URL}/blogs/`;
+        const url = isEditing
+            ? `${API_URL}/blogs/${editingId}`
+            : `${API_URL}/blogs/`;
         const method = isEditing ? "PUT" : "POST";
+
+        const payload = {
+            title: formData.title.trim(),
+            description: formData.description.trim(),
+            content: cleanEditorHtml(formData.content),
+            image_url: formData.image_url,
+        };
 
         try {
             const response = await fetch(url, {
                 method,
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(formData),
+                body: JSON.stringify(payload),
             });
 
             if (response.ok) {
-                const savedData = await response.json();
                 alert(
                     isEditing
-                        ? `Blog updated successfully! (ID: ${savedData.id})`
-                        : `Blog published successfully! (ID: ${savedData.id})`
+                        ? "Blog updated successfully!"
+                        : "Blog published successfully!"
                 );
                 setFormData(EMPTY_FORM);
                 setEditingId(null);
+                setEditorKey((k) => k + 1);
                 clearFileInput();
                 fetchBlogs();
             } else {
@@ -130,27 +172,49 @@ export default function BlogEditor() {
         }
     };
 
-    // Load selected blog into the editor for editing (PUT)
-    const handleEdit = (blog: Blog) => {
-        setEditingId(blog.id);
-        setFormData({
-            title: blog.title,
-            description: blog.description,
-            content: blog.content,
-            image_url: blog.image_url || "",
-        });
-        clearFileInput();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+    // Load full selected blog into the editor for editing (PUT)
+    const handleEdit = async (blog: Blog) => {
+        setIsLoadingEdit(true);
+        try {
+            const res = await fetch(`${API_URL}/blogs/${blog.id}`, {
+                cache: "no-store",
+            });
+            const fullBlog: Blog = res.ok ? await res.json() : blog;
+
+            setEditingId(fullBlog.id);
+            setFormData({
+                title: fullBlog.title || "",
+                description: fullBlog.description || "",
+                content: fullBlog.content || "",
+                image_url: fullBlog.image_url || "",
+            });
+            setEditorKey((k) => k + 1); // Force ReactQuill to hydrate full content cleanly
+            clearFileInput();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        } catch (error) {
+            console.error("Error loading blog for edit:", error);
+            setEditingId(blog.id);
+            setFormData({
+                title: blog.title || "",
+                description: blog.description || "",
+                content: blog.content || "",
+                image_url: blog.image_url || "",
+            });
+            setEditorKey((k) => k + 1);
+        } finally {
+            setIsLoadingEdit(false);
+        }
     };
 
     const handleCancelEdit = () => {
         setEditingId(null);
         setFormData(EMPTY_FORM);
+        setEditorKey((k) => k + 1);
         clearFileInput();
     };
 
     // DELETE: Remove a blog post
-    const handleDelete = async (blogId: string, title: string) => {
+    const handleDelete = async (blogId: number, title: string) => {
         const confirmed = window.confirm(`Delete "${title}"? This cannot be undone.`);
         if (!confirmed) return;
 
@@ -184,7 +248,7 @@ export default function BlogEditor() {
                         </h2>
                         {editingId && (
                             <p className="text-xs text-purple-600 font-medium mt-1">
-                                Editing ID: {editingId} (PUT)
+                                Editing mode active (PUT)
                             </p>
                         )}
                     </div>
@@ -205,7 +269,9 @@ export default function BlogEditor() {
                         type="text"
                         placeholder="Main Blog Title"
                         value={formData.title}
-                        onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                        onChange={(e) =>
+                            setFormData((prev) => ({ ...prev, title: e.target.value }))
+                        }
                         className="w-full p-4 rounded-xl border border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 outline-none font-bold text-lg"
                         required
                     />
@@ -215,7 +281,10 @@ export default function BlogEditor() {
                         rows={3}
                         value={formData.description}
                         onChange={(e) =>
-                            setFormData({ ...formData, description: e.target.value })
+                            setFormData((prev) => ({
+                                ...prev,
+                                description: e.target.value,
+                            }))
                         }
                         className="w-full p-4 rounded-xl border border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 outline-none resize-none"
                         required
@@ -252,23 +321,31 @@ export default function BlogEditor() {
                         )}
                     </div>
 
-                    <div className="bg-white text-gray-900 rounded-xl overflow-hidden border border-gray-300 [&_.ql-editor]:text-gray-900 [&_.ql-editor_*]:!text-gray-900 [&_.ql-editor.ql-blank::before]:!text-gray-400">
+                    <p className="text-xs text-gray-500">
+                        Use <strong>Heading 2</strong> for section titles, <strong>Heading 3</strong> for subtitles, and <strong>Normal</strong> with a single Enter between paragraphs. Extra blank lines are cleaned automatically on save.
+                    </p>
+
+                    <div className="bg-white text-gray-900 rounded-xl overflow-hidden border border-gray-300 [&_.ql-editor]:text-gray-900 [&_.ql-editor]:text-[16px] [&_.ql-editor]:leading-[1.8] [&_.ql-editor_h2]:text-2xl [&_.ql-editor_h2]:font-extrabold [&_.ql-editor_h2]:mt-6 [&_.ql-editor_h2]:mb-3 [&_.ql-editor_h3]:text-xl [&_.ql-editor_h3]:font-bold [&_.ql-editor_h3]:mt-5 [&_.ql-editor_h3]:mb-2 [&_.ql-editor_p]:mb-4 [&_.ql-editor_*]:!text-gray-900 [&_.ql-editor.ql-blank::before]:!text-gray-400">
                         <ReactQuill
+                            key={`${editingId ?? "new"}-${editorKey}`}
                             theme="snow"
                             modules={quillModules}
+                            formats={quillFormats}
                             value={formData.content}
-                            onChange={(content) => setFormData({ ...formData, content })}
-                            className="h-72 mb-12 text-gray-900"
-                            placeholder="Write your subtitles (using H2/H3 in the toolbar) and paragraphs here..."
+                            onChange={(content) =>
+                                setFormData((prev) => ({ ...prev, content }))
+                            }
+                            className="h-80 mb-12 text-gray-900"
+                            placeholder="Write your section titles (Heading 2), subtitles (Heading 3), and paragraphs here..."
                         />
                     </div>
 
                     <button
                         type="submit"
-                        disabled={isUploading || isSaving}
+                        disabled={isUploading || isSaving || isLoadingEdit}
                         className={`w-full text-white font-bold py-4 rounded-xl transition-colors shadow-md hover:shadow-lg cursor-pointer ${editingId
-                            ? "bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400"
-                            : "bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400"
+                                ? "bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400"
+                                : "bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400"
                             }`}
                     >
                         {isUploading
@@ -316,8 +393,8 @@ export default function BlogEditor() {
                             <div
                                 key={blog.id}
                                 className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border transition-colors ${editingId === blog.id
-                                    ? "border-purple-400 bg-purple-50/50"
-                                    : "border-gray-200 hover:border-gray-300"
+                                        ? "border-purple-400 bg-purple-50/50"
+                                        : "border-gray-200 hover:border-gray-300"
                                     }`}
                             >
                                 <div className="min-w-0 flex-1">
@@ -327,18 +404,16 @@ export default function BlogEditor() {
                                     <p className="text-xs text-gray-600 line-clamp-1 mt-0.5">
                                         {blog.description}
                                     </p>
-                                    <span className="text-[11px] font-mono text-gray-500">
-                                        ID: {blog.id}
-                                    </span>
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0">
                                     <button
                                         type="button"
+                                        disabled={isLoadingEdit}
                                         onClick={() => handleEdit(blog)}
-                                        className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors cursor-pointer"
+                                        className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 text-white text-xs font-bold transition-colors cursor-pointer"
                                     >
-                                        Edit (PUT)
+                                        Edit
                                     </button>
                                     <button
                                         type="button"

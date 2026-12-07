@@ -127,7 +127,7 @@ export default function BlogList() {
                                 <li key={blog.id} className="h-full list-none">
                                     <article className="h-full">
                                         <Link
-                                            to={`/blog/${blog.id}`}
+                                            to={`/blog/${blog.slug}`}
                                             aria-label={`Read full article: ${blog.title}`}
                                             title={blog.title}
                                             className="bg-[#151A26] rounded-2xl overflow-hidden border border-slate-800 hover:border-indigo-500/60 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-[#0B0F19] transition-all duration-300 shadow-xl flex flex-col h-full group block"
@@ -179,10 +179,11 @@ export default function BlogList() {
                                                     </p>
                                                 </div>
 
-                                                <footer className="flex items-center text-xs text-slate-300 border-t border-slate-800/90 pt-4 mt-auto">
-                                                    <span className="truncate max-w-[140px] font-mono">ID: {blog.id}</span>
-                                                    <span className="mx-2 shrink-0" aria-hidden="true">•</span>
-                                                    <span className="shrink-0 font-medium">5 min read</span>
+                                                <footer className="flex items-center justify-between text-xs text-slate-300 border-t border-slate-800/90 pt-4 mt-auto">
+                                                    <span className="font-medium">5 min read</span>
+                                                    <span className="text-indigo-400 font-semibold group-hover:translate-x-0.5 transition-transform">
+                                                        Read Article →
+                                                    </span>
                                                 </footer>
                                             </div>
                                         </Link>
