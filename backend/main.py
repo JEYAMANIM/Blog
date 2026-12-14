@@ -1,9 +1,10 @@
 import os
 import random
 import re
+import time
 import urllib.request
 import uuid
-from typing import Optional
+from typing import Any, Optional
 from fastapi import (
     BackgroundTasks,
     Depends,
@@ -16,6 +17,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 from sqlalchemy import BigInteger, Column, LargeBinary, String, Text, create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -64,6 +66,7 @@ Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -78,6 +81,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Simple in-memory cache so warm requests skip Neon round-trips
+CACHE_TTL_SECONDS = 300
+_BLOG_LIST_CACHE: dict[str, Any] = {"data": None, "expires_at": 0.0}
+
+
+def invalidate_blogs_cache() -> None:
+    _BLOG_LIST_CACHE["data"] = None
+    _BLOG_LIST_CACHE["expires_at"] = 0.0
 
 
 class BlogCreate(BaseModel):
@@ -133,6 +145,17 @@ def find_blog_by_identifier(db: Session, identifier: str) -> Optional[Blog]:
     return blog
 
 
+def serialize_blog(blog: Blog) -> dict[str, Any]:
+    return {
+        "id": blog.id,
+        "slug": blog.slug,
+        "title": blog.title,
+        "description": blog.description,
+        "content": blog.content,
+        "image_url": blog.image_url,
+    }
+
+
 def trigger_frontend_revalidate():
     if not REVALIDATE_URL:
         return
@@ -147,6 +170,11 @@ def trigger_frontend_revalidate():
             pass
     except Exception as exc:
         print(f"Revalidation ping failed: {exc}")
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
 
 
 @app.post("/upload-image/")
@@ -209,8 +237,9 @@ def create_blog(
     try:
         db.commit()
         db.refresh(db_blog)
+        invalidate_blogs_cache()
         background_tasks.add_task(trigger_frontend_revalidate)
-        return db_blog
+        return serialize_blog(db_blog)
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Error saving the blog post.")
@@ -218,28 +247,35 @@ def create_blog(
 
 @app.get("/blogs/")
 def get_blogs(
-    response: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    response.headers["Cache-Control"] = "no-store"
-    return (
-        db.query(Blog)
-        .order_by(Blog.id)
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
+    now = time.time()
+    if (
+        skip == 0
+        and limit == 50
+        and _BLOG_LIST_CACHE["data"] is not None
+        and now < _BLOG_LIST_CACHE["expires_at"]
+    ):
+        return _BLOG_LIST_CACHE["data"]
+
+    rows = db.query(Blog).order_by(Blog.id).offset(skip).limit(limit).all()
+    serialized = [serialize_blog(b) for b in rows]
+
+    if skip == 0 and limit == 50:
+        _BLOG_LIST_CACHE["data"] = serialized
+        _BLOG_LIST_CACHE["expires_at"] = now + CACHE_TTL_SECONDS
+
+    return serialized
 
 
 @app.get("/blogs/{identifier}")
-def get_blog(identifier: str, response: Response, db: Session = Depends(get_db)):
-    response.headers["Cache-Control"] = "no-store"
+def get_blog(identifier: str, db: Session = Depends(get_db)):
     blog = find_blog_by_identifier(db, identifier)
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
-    return blog
+    return serialize_blog(blog)
 
 
 @app.put("/blogs/{identifier}")
@@ -262,8 +298,9 @@ def update_blog(
     try:
         db.commit()
         db.refresh(db_blog)
+        invalidate_blogs_cache()
         background_tasks.add_task(trigger_frontend_revalidate)
-        return db_blog
+        return serialize_blog(db_blog)
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Error updating the blog post.")
@@ -282,6 +319,7 @@ def delete_blog(
     try:
         db.delete(db_blog)
         db.commit()
+        invalidate_blogs_cache()
         background_tasks.add_task(trigger_frontend_revalidate)
         return {"message": "Blog deleted successfully", "id": db_blog.id}
     except Exception:
