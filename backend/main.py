@@ -19,7 +19,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
-from sqlalchemy import BigInteger, Column, Integer, LargeBinary, String, Text, create_engine
+from sqlalchemy import BigInteger, Column, Integer, LargeBinary, String, Text, create_engine, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
@@ -65,6 +65,12 @@ class UploadedImage(Base):
 
 Base.metadata.create_all(bind=engine)
 
+# Ensure `views` column exists even if the SQL migration wasn't run manually
+with engine.begin() as conn:
+    conn.execute(
+        text("ALTER TABLE blogs ADD COLUMN IF NOT EXISTS views INTEGER NOT NULL DEFAULT 0;")
+    )
+
 app = FastAPI()
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -73,6 +79,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://localhost:3000",
+        "http://localhost:3001",
         "https://blog-editor-4uh.pages.dev",
         "https://thootha.ai",
         "https://www.thootha.ai",
