@@ -19,7 +19,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
-from sqlalchemy import BigInteger, Column, LargeBinary, String, Text, create_engine
+from sqlalchemy import BigInteger, Column, Integer, LargeBinary, String, Text, create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
@@ -53,6 +53,7 @@ class Blog(Base):
     description = Column(Text)
     content = Column(Text)
     image_url = Column(String(500))
+    views = Column(Integer, default=0, nullable=False)
 
 
 class UploadedImage(Base):
@@ -153,6 +154,7 @@ def serialize_blog(blog: Blog) -> dict[str, Any]:
         "description": blog.description,
         "content": blog.content,
         "image_url": blog.image_url,
+        "views": blog.views or 0,
     }
 
 
@@ -231,6 +233,7 @@ def create_blog(
         description=blog.description,
         content=blog.content,
         image_url=blog.image_url,
+        views=0,
     )
 
     db.add(db_blog)
@@ -276,6 +279,23 @@ def get_blog(identifier: str, db: Session = Depends(get_db)):
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
     return serialize_blog(blog)
+
+
+@app.post("/blogs/{identifier}/view")
+def increment_blog_view(identifier: str, db: Session = Depends(get_db)):
+    blog = find_blog_by_identifier(db, identifier)
+    if not blog:
+        raise HTTPException(status_code=404, detail="Blog not found")
+
+    blog.views = (blog.views or 0) + 1
+    try:
+        db.commit()
+        db.refresh(blog)
+        invalidate_blogs_cache()
+        return {"id": blog.id, "slug": blog.slug, "views": blog.views}
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Error updating view count.")
 
 
 @app.put("/blogs/{identifier}")
