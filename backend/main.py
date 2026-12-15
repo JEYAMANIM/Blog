@@ -4,6 +4,7 @@ import re
 import time
 import urllib.request
 import uuid
+from collections import OrderedDict
 from typing import Any, Optional
 from fastapi import (
     BackgroundTasks,
@@ -19,7 +20,17 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
-from sqlalchemy import BigInteger, Column, Integer, LargeBinary, String, Text, create_engine, text
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    create_engine,
+    text,
+    update,
+)
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
@@ -65,7 +76,6 @@ class UploadedImage(Base):
 
 Base.metadata.create_all(bind=engine)
 
-# Ensure `views` column exists even if the SQL migration wasn't run manually
 with engine.begin() as conn:
     conn.execute(
         text("ALTER TABLE blogs ADD COLUMN IF NOT EXISTS views INTEGER NOT NULL DEFAULT 0;")
@@ -90,9 +100,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Simple in-memory cache so warm requests skip Neon round-trips
+# In-memory cache for blog list & uploaded images so warm responses are instant
 CACHE_TTL_SECONDS = 300
 _BLOG_LIST_CACHE: dict[str, Any] = {"data": None, "expires_at": 0.0}
+_IMAGE_CACHE: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+MAX_CACHED_IMAGES = 50
 
 
 def invalidate_blogs_cache() -> None:
@@ -195,15 +207,19 @@ async def upload_image(
     ext = os.path.splitext(file.filename or "")[1].lower() or ".png"
     unique_name = f"{uuid.uuid4().hex}{ext}"
     image_bytes = await file.read()
+    content_type = file.content_type or "image/png"
 
     db_image = UploadedImage(
         id=unique_name,
-        content_type=file.content_type or "image/png",
+        content_type=content_type,
         data=image_bytes,
     )
     db.add(db_image)
     try:
         db.commit()
+        _IMAGE_CACHE[unique_name] = (image_bytes, content_type)
+        if len(_IMAGE_CACHE) > MAX_CACHED_IMAGES:
+            _IMAGE_CACHE.popitem(last=False)
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Error saving uploaded image.")
@@ -217,13 +233,35 @@ async def upload_image(
 
 @app.get("/uploads/{image_id}")
 def get_uploaded_image(image_id: str, db: Session = Depends(get_db)):
+    # 1. Serve immediately from RAM if already cached
+    if image_id in _IMAGE_CACHE:
+        _IMAGE_CACHE.move_to_end(image_id)
+        cached_bytes, cached_type = _IMAGE_CACHE[image_id]
+        return Response(
+            content=cached_bytes,
+            media_type=cached_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "ETag": f'"{image_id}"',
+            },
+        )
+
+    # 2. Otherwise load from Neon once and store in RAM
     db_image = db.query(UploadedImage).filter(UploadedImage.id == image_id).first()
     if not db_image:
         raise HTTPException(status_code=404, detail="Image not found")
+
+    _IMAGE_CACHE[image_id] = (db_image.data, db_image.content_type)
+    if len(_IMAGE_CACHE) > MAX_CACHED_IMAGES:
+        _IMAGE_CACHE.popitem(last=False)
+
     return Response(
         content=db_image.data,
         media_type=db_image.content_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": f'"{image_id}"',
+        },
     )
 
 
@@ -294,8 +332,13 @@ def increment_blog_view(identifier: str, db: Session = Depends(get_db)):
     if not blog:
         raise HTTPException(status_code=404, detail="Blog not found")
 
-    blog.views = (blog.views or 0) + 1
     try:
+        # Atomic SQL increment so concurrent viewers across browsers never overwrite each other
+        db.execute(
+            update(Blog)
+            .where(Blog.id == blog.id)
+            .values(views=Blog.views + 1)
+        )
         db.commit()
         db.refresh(blog)
         invalidate_blogs_cache()
